@@ -1,0 +1,63 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(*--no-verify*)",
+      "Bash(git add -A*)",
+      "Bash(git add --all*)",
+      "Bash(git add .)",
+      "Bash(git push *--force*)",
+      "Bash(git push -f*)",
+      "Bash(git push *-f *)",
+      "Bash(git push * main*)",
+      "Bash(git push * master*)",
+      "Bash(git checkout -b*)",
+      "Bash(git switch*)",
+      "Bash(env)",
+      "Bash(printenv*)"
+    ],
+    "ask": [
+      "Bash(mysql *)",
+      "Bash(mongosh*)",
+      "Bash(psql *)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/team_plan_check.py\"",
+            "timeout": 15,
+            "statusMessage": "Plan check"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/team_commit_check.py\"",
+            "timeout": 10,
+            "statusMessage": "Commit check"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/team_worktree_clean.py\"",
+            "timeout": 60,
+            "statusMessage": "Cleaning up finished worktrees"
+          }
+        ]
+      }
+    ]
+  }
+}
