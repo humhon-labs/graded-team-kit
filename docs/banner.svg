@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-labelledby="t d">
+  <title id="t">Graded Team Kit</title>
+  <desc id="d">Give each code change the review it needs. A terminal shows /task PROJ-123 finishing plan, tests and verify, then grading the change 3 because it persists after rollback, so the tech lead approves before merge.</desc>
+  <style>
+    .bg { fill: #F6F8FA; stroke: #D0D7DE; }
+    .card { fill: #FFFFFF; stroke: #D0D7DE; }
+    .rule { stroke: #D0D7DE; }
+    .fg { fill: #1F2328; }
+    .muted { fill: #59636E; }
+    .g { fill: #1A7F37; }
+    .a { fill: #9A6700; }
+    .r { fill: #CF222E; }
+    .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 19px; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0D1117; stroke: #30363D; }
+      .card { fill: #161B22; stroke: #30363D; }
+      .rule { stroke: #30363D; }
+      .fg { fill: #E6EDF3; }
+      .muted { fill: #9198A1; }
+      .g { fill: #3FB950; }
+      .a { fill: #D29922; }
+      .r { fill: #F85149; }
+    }
+  </style>
+
+  <rect class="bg" x="0.5" y="0.5" width="1199" height="319" rx="16"/>
+
+  <text class="sans fg" x="64" y="132" font-size="54" font-weight="700" letter-spacing="-1">Graded Team Kit</text>
+  <text class="sans muted" x="64" y="178" font-size="26">Give each code change the review it needs.</text>
+  <text class="sans muted" x="64" y="232" font-size="19">Shared rules, skills and hooks for teams using Claude Code.</text>
+
+  <rect class="card" x="690" y="48" width="462" height="224" rx="12"/>
+  <circle class="g" cx="716" cy="72" r="6"/>
+  <circle class="a" cx="738" cy="72" r="6"/>
+  <circle class="r" cx="760" cy="72" r="6"/>
+  <line class="rule" x1="690" y1="94" x2="1152" y2="94"/>
+
+  <text class="mono fg" x="716" y="134"><tspan class="muted">$</tspan> /task PROJ-123</text>
+  <text class="mono muted" x="716" y="170">plan <tspan class="g">✓</tspan>  tests <tspan class="g">✓</tspan>  verify <tspan class="g">✓</tspan></text>
+  <text class="mono fg" x="716" y="206">grade <tspan class="r" font-weight="700">3</tspan>  persists after rollback</text>
+  <text class="mono fg" x="716" y="242"><tspan class="r">→</tspan> tech lead approves before merge</text>
+</svg>

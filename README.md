@@ -1,6 +1,6 @@
-# Graded Team Kit
-
-**Give each code change the review it needs.**
+<p align="center">
+  <img src="docs/banner.svg" alt="Graded Team Kit: give each code change the review it needs" width="100%">
+</p>
 
 Graded Team Kit helps teams using Claude Code apply the same review policy across repositories.
 Each change gets a risk grade from 1 to 3. The grade tells the author who needs to review the change
