@@ -21,7 +21,6 @@
 from __future__ import annotations
 
 import fnmatch
-import json
 import os
 import re
 import subprocess
@@ -113,15 +112,13 @@ def main() -> None:
         return
 
     state_path = os.path.join(L.state_dir(main_root), "worktree-remote-tips.json")
-    try:
-        tips = json.load(open(state_path))
-    except Exception:
-        tips = {}
+    tips = L.read_json(state_path, {})
+    tips = tips if isinstance(tips, dict) else {}
     for _, br, _, _, ref in cands:  # remember tips before prune removes them
         sha = rev(L, main_root, ref)
         if sha:
             tips[br] = sha
-    json.dump(tips, open(state_path, "w"))
+    L.write_json(state_path, tips)
 
     failed = []
     for remote in sorted({c[3] for c in cands}):
@@ -165,7 +162,7 @@ def main() -> None:
         tips.pop(br, None)
         b = subprocess.run(["git", "-C", main_root, "branch", "-d", br], capture_output=True, text=True)
         done.append(name + ("" if b.returncode == 0 else f" (local branch {br} kept: git does not see it merged)"))
-    json.dump(tips, open(state_path, "w"))
+    L.write_json(state_path, tips)
 
     msg = []
     if done:

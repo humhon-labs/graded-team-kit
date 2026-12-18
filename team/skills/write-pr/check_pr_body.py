@@ -116,7 +116,9 @@ def body_problems(text: str) -> list:
 def task_id_pattern(repo: str) -> str:
     path = os.path.join(repo, ".team", "config.yml")
     if os.path.exists(path):
-        for line in open(path, encoding="utf-8"):
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        for line in lines:
             m = re.match(r"^task_id_pattern:\s*(.+?)\s*$", line)
             if m:
                 v = m.group(1).split(" #", 1)[0].strip()
@@ -143,7 +145,8 @@ def main(argv: list) -> int:
     ap.add_argument("--repo", default=None, help="repo root (default: the git repo of the current folder)")
     a = ap.parse_args(argv)
     try:
-        text = open(a.body_file, encoding="utf-8").read()
+        with open(a.body_file, encoding="utf-8") as f:
+            text = f.read()
     except OSError as e:
         print(f"[PR body check] cannot read {a.body_file}: {e}")
         return 1
