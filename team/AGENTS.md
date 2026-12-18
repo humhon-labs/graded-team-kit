@@ -86,7 +86,7 @@ These rules are the same in every repo. Area rules live in `.claude/rules/area-<
 
 ## 8. Git and PR
 
-- Do not switch branches in the shared checkout. Create a worktree per ticket from the remote ref. You will work on several tickets at once, and a shared checkout lets one ticket's commits ride along into another ticket's squash merge. A SessionStart hook removes worktrees whose remote branch is gone and that have no local changes or unpushed commits. A repo that needs files outside git (dependencies, local env) to run in a worktree lists the setup commands in its `CLAUDE.md` `## Workflow`.
+- Do not switch branches in the shared checkout. Create a worktree per ticket from the remote ref. You will work on several tickets at once, and a shared checkout lets one ticket's commits ride along into another ticket's squash merge. A SessionStart hook removes worktrees whose remote branch is gone and that have no local changes, no unpushed commits and no ignored local files such as `.env.local` (`worktree_keep_ignored` in `.team/config.yml`); other ignored files, such as dependencies and build output, are deleted with the folder. A repo that needs files outside git (dependencies, local env) to run in a worktree lists the setup commands in its `CLAUDE.md` `## Workflow`.
 - Put the issue key in branch names and commit subjects. Example: branch `fix/PROJ-123-short-desc`, commit subject `<type>: <summary> (PROJ-123)`.
 - A commit message explains why something was a problem more than what changed: symptom, cause, fix, and anything you deliberately did not do.
 - Right before committing, run `git diff --cached --stat` and check that only the intended files are staged. Never use `git add -A`.

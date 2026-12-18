@@ -9,13 +9,18 @@
 #   - the branch name contains an issue key (task_id_pattern in .team/config.yml): only worktrees the task skill made
 #   - the branch has an upstream, and after `git fetch --prune` that remote branch no longer exists
 #   - the local branch tip equals the last remote tip this hook saw (no commits after the last push)
-#   - no modified or new files (`git worktree remove` without --force succeeds). Ignored files go with the folder.
+#   - no modified or new files (`git worktree remove` without --force succeeds)
+#   - no ignored file a person may have written by hand. `git worktree remove` deletes ignored files without
+#     asking, so the hook looks first: a worktree holding a file whose name matches worktree_keep_ignored in
+#     .team/config.yml (default .env, .env.*, *.local) is kept. Other ignored files (dependencies, build output,
+#     logs) go with the folder.
 # Otherwise it keeps the worktree and says why. It never deletes remote branches. It deletes the local branch only
 # with `git branch -d` (git refuses unless it is merged); otherwise it keeps the branch and says so.
 # The last remote tip of each candidate branch is remembered in .git/team-hook-state/worktree-remote-tips.json,
 # because `fetch --prune` removes the remote-tracking ref together with its history.
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -26,6 +31,7 @@ sys.dont_write_bytecode = True  # leave no __pycache__ in the repo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 FETCH_TIMEOUT = 20
+STATUS_TIMEOUT = 15
 
 
 def worktrees(root: str) -> list:
@@ -55,6 +61,29 @@ def rev(L, root: str, ref: str) -> str:
     return L.git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}")
 
 
+def ignored_local_files(path: str, patterns: list):
+    """Ignored files in the worktree that match the keep patterns, by file name, or by path when the pattern has a
+    '/'. None when they could not be listed. '--ignored=matching' shows a file inside a folder that is not itself
+    ignored (apps/web/.env) but only the name of an ignored folder (node_modules/), not what is in it."""
+    if not patterns:
+        return []
+    try:
+        r = subprocess.run(["git", "-C", path, "status", "--porcelain", "-z", "--ignored=matching"],
+                           capture_output=True, text=True, timeout=STATUS_TIMEOUT)
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    out = []
+    for entry in r.stdout.split("\0"):
+        if not entry.startswith("!! "):
+            continue
+        rel = entry[3:].rstrip("/")
+        if any(fnmatch.fnmatch(rel if "/" in p else os.path.basename(rel), p) for p in patterns):
+            out.append(rel)
+    return sorted(out)
+
+
 def main() -> None:
     import team_hook_lib as L
 
@@ -67,7 +96,9 @@ def main() -> None:
         return
     main_root = wts[0].get("worktree", "")
     subprocess.run(["git", "-C", main_root, "worktree", "prune"], capture_output=True)  # forget folders already gone
-    pat = L.load_config(main_root).get("task_id_pattern", L.DEFAULT_TASK_ID_PATTERN)
+    cfg = L.load_config(main_root)
+    pat = cfg.get("task_id_pattern", L.DEFAULT_TASK_ID_PATTERN)
+    keep = L.keep_ignored_patterns(cfg)
     cands = []  # (path, branch, head, remote, tracking ref)
     for w in worktrees(main_root)[1:]:
         path, br = w.get("worktree", ""), str(w.get("branch", "")).replace("refs/heads/", "")
@@ -119,6 +150,14 @@ def main() -> None:
         if head != last:
             kept.append(f"{name} (has commits that were never pushed)")
             continue
+        local = ignored_local_files(path, keep)
+        if local is None:
+            kept.append(f"{name} (could not list its ignored files)")
+            continue
+        if local:
+            more = f" and {len(local) - 5} more" if len(local) > 5 else ""
+            kept.append(f"{name} (has ignored local files that would be deleted: {', '.join(local[:5])}{more})")
+            continue
         r = subprocess.run(["git", "-C", main_root, "worktree", "remove", path], capture_output=True, text=True)
         if r.returncode != 0:
             kept.append(f"{name} (has modified or new files)")
@@ -132,8 +171,8 @@ def main() -> None:
     if done:
         msg.append("Removed finished worktrees: " + ", ".join(done))
     if kept:
-        msg.append("Remote branch gone but kept: " + ", ".join(kept)
-                   + ". Check them, then remove with git worktree remove")
+        msg.append("Remote branch gone but kept: " + "; ".join(kept)
+                   + ". Check them (move local files you still need), then remove with git worktree remove")
     if failed:
         msg.append("Worktree cleanup skipped for remote(s) " + ", ".join(failed) + " (git fetch failed)")
     if msg:

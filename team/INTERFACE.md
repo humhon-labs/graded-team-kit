@@ -57,6 +57,7 @@ One `key: value` per line at the top level. Lists are written on one line as `[a
 | `domain_docs` | Paths of domain docs (confirmed business rules: terms, states, permissions). The repo owner fills it after apply.sh. The task skill reads them before planning and the plan check compares the spec against them. When empty or a file is missing, work continues, but the plan check hook, the task confirmation screen, the PR body and check-setup show a "⚠ No domain docs" warning. The grade is not raised | `[]` |
 | `plan_dir` | Plan file folder | `.plan` |
 | `plan_glob` | Plan file name pattern | `*.md` |
+| `worktree_keep_ignored` | File name patterns (a pattern with a `/` is matched against the path). The worktree cleanup hook keeps a finished worktree that holds an ignored file matching one, because removing the worktree would delete the file. A list here replaces the default; `[]` turns the protection off. Quote patterns that start with `*` | `[.env, .env.*, "*.local"]` |
 | `grade_override_label` | Label prefix the tech lead uses to lower a grade, as in `grade-override-1` | `grade-override-` |
 
 ## 3. `.team/risk-areas.yml`

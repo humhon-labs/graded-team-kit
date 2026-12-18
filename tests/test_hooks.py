@@ -603,6 +603,55 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertIn("modified or new files", msg)
         self.assertIn("local branch feature/PROJ-1 kept", msg)  # squash-style: git does not see it merged
 
+    def finished(self, br, files):
+        """A pushed worktree holding `files` (all ignored), seen once by the hook, whose remote branch is then gone."""
+        if not os.path.exists(os.path.join(self.main, ".gitignore")):
+            write(os.path.join(self.main, ".gitignore"), ".env*\n*.local\nnode_modules/\n*.log\n")
+            sh(self.main, "git", "add", ".gitignore")
+            sh(self.main, "git", "commit", "-q", "-m", "chore: ignore local files")
+            sh(self.main, "git", "push", "-q", "origin", "main")
+        path = self.worktree(br)
+        for rel in files:
+            write(os.path.join(path, rel), "x\n")
+        self.assertEqual(sh(path, "git", "status", "--porcelain"), "")  # nothing modified or new: only ignored files
+        self.session()
+        self.delete_remote(br)
+        return path
+
+    def test_worktree_with_an_ignored_local_file_is_kept_and_named(self):
+        top = self.finished("feature/PROJ-1", [".env.local"])
+        nested = self.finished("feature/PROJ-2", ["apps/web/.env", "config/db.local"])
+        msg = self.session().get("systemMessage", "")
+        self.assertTrue(os.path.exists(os.path.join(top, ".env.local")))
+        self.assertTrue(os.path.exists(os.path.join(nested, "apps", "web", ".env")))
+        self.assertIn("wt-feature-PROJ-1 (has ignored local files that would be deleted: .env.local)", msg)
+        self.assertIn("apps/web/.env, config/db.local", msg)
+        self.assertNotIn("Removed finished worktrees", msg)
+
+    def test_other_ignored_files_still_go_with_the_folder(self):
+        path = self.finished("feature/PROJ-1", ["node_modules/pkg/index.js", "node_modules/pkg/.env", "debug.log"])
+        msg = self.session().get("systemMessage", "")
+        self.assertFalse(os.path.exists(path))
+        self.assertIn("Removed finished worktrees: wt-feature-PROJ-1", msg)
+
+    def test_the_files_to_keep_come_from_config(self):
+        write(os.path.join(self.main, ".team", "config.yml"), "worktree_keep_ignored: ['*.log', 'node_modules']\n")
+        log = self.finished("feature/PROJ-1", ["debug.log"])
+        deps = self.finished("feature/PROJ-2", ["node_modules/pkg/index.js"])
+        env = self.finished("feature/PROJ-3", [".env.local"])  # the default patterns are replaced, not added to
+        msg = self.session().get("systemMessage", "")
+        self.assertTrue(os.path.exists(log))
+        self.assertTrue(os.path.exists(deps))
+        self.assertFalse(os.path.exists(env))
+        self.assertIn("debug.log", msg)
+        self.assertIn("node_modules", msg)
+
+    def test_an_empty_list_in_config_turns_the_protection_off(self):
+        write(os.path.join(self.main, ".team", "config.yml"), "worktree_keep_ignored: []\n")
+        path = self.finished("feature/PROJ-1", [".env.local"])
+        self.session()
+        self.assertFalse(os.path.exists(path))
+
     def test_unknown_last_tip_is_kept(self):
         path = self.worktree("feature/PROJ-9")
         self.delete_remote("feature/PROJ-9")
