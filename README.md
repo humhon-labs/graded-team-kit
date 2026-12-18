@@ -105,6 +105,7 @@ also configures Playwright MCP and enables it in the shared Claude Code settings
 | Repo template | `project-template/CLAUDE.md` | `CLAUDE.md` (only when missing) | What is risky in this code and where the source of truth is, plus `## Tools`. A skeleton with `<...>` blanks |
 | | `project-template/.claude/rules/_example.md` | `.claude/rules/<topic>.md` | Example of a rule read only when certain paths are touched |
 | Formats | `team/INTERFACE.md` | (not copied) | Plan file, `.team/config.yml`, `.team/risk-areas.yml`, `contracts/`, PR marks. Rules and checks both follow it |
+| License notice | `LICENSE` | `.claude/LICENSE.graded-team-kit.txt` | This kit's MIT license, with a line on top saying it covers only the copied files. Your repo's own `LICENSE` is not touched |
 | Apply script | `apply.sh` | (not copied) | Copies the shared files and merges settings. Runs no git commands |
 
 Team and area rule files have no `paths` frontmatter, so Claude Code reads them at the start of every session. The
@@ -146,4 +147,5 @@ The tests build throwaway git repos and run the hooks and `check_pr_body.py` the
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). `apply.sh` writes the license next to the files it copies (`.claude/LICENSE.graded-team-kit.txt`), so
+the notice stays with them. Keep that file when you commit the copies.
