@@ -6,7 +6,17 @@ formats. If only one side changes, checks quietly miss things, so formats are de
 Source: graded-team-kit/team/INTERFACE.md. Not copied into repos. Changing this file is grade 3 (tech lead approval).
 
 The team hooks (`team/hooks/`) and `team/skills/write-pr/check_pr_body.py` read §1–§5 exactly as written here.
-They use only the Python standard library; pyyaml is used when installed, otherwise a small parser reads these formats.
+They use only the Python standard library. YAML is read by one small reader, the same on every machine (pyyaml is not
+used even when installed), so the grade never depends on what a machine has.
+
+**What the reader takes in §3 and §4.** `key: value` lines, `- ` lists, and `[a, b]` lists (which may run over several
+lines). `paths` may be written either way: `paths: ["a/**", "b/**"]` or one `- a/**` per line. Comments (`#`) and quotes
+are fine; long text may continue on deeper-indented lines. Every value is read as text. Not read: `{...}` mappings,
+`|` and `>` blocks, anchors, tags, tabs for indentation.
+
+**A file that is there but outside these formats is an error, never "nothing configured".** A line the reader cannot
+place, a misspelled key or a missing `paths` is reported with the reason (plan check hook, check-setup), and the
+path-based grade goes up until the file is fixed: 3 for `.team/risk-areas.yml`, at least 2 for a file in `contracts/`.
 
 ## 1. Plan file
 
@@ -28,7 +38,7 @@ They use only the Python standard library; pyyaml is used when installed, otherw
 The checks read leniently, so an AI that breaks the rules above is still caught.
 
 - Backticks and a trailing parenthesized description are dropped.
-- A name without a trailing `/` or a glob is taken as is if it is a file, otherwise as `name/**`.
+- A name without a trailing `/` or a glob stands for both the file `name` and everything under the folder `name/`. A folder that does not exist yet cannot be told apart from a file, so both are matched. The same holds for `paths` in §3 and §4.
 - A plan pattern and an area pattern that **overlap** count as touched. `api/**` contains `api/external/**`, so it touches it.
 - Paths inside the plan folder (`plan_dir`) are left out of area matching. Plan files ride along in every task PR, so they tell nothing about risk.
 - A section whose only item is `none`, or `none` followed by a reason (`none (no contracts/)`, `None. reason`), has no items. `n/a` and `-` mean the same.
@@ -64,6 +74,10 @@ shared:                     # areas other features also use (reversible) -> touc
     paths: ["web/shared/**"]
 ```
 
+Only `areas` and `shared` are read at the top level; any other key there is an error. Every item needs an `id`
+(unique within its group) and a `paths` list with at least one path. `kind` is `business` or `technical`; an item
+under `areas` without `kind` is taken as `technical`. Write `shared: []` (or leave the key out) when there are none.
+
 **Standard item for every repo.** It turns team rules §3 (do not mix rule files into a task PR) into a check.
 
 ```yaml
@@ -88,6 +102,9 @@ must_keep:                       # changing these changes the meaning (grade 3).
 test: tests/contracts/test_signup_completed.py
 grade_on_semantic_change: 3
 ```
+
+`paths` is required, with at least one path. Without `name`, the file name is used. The checks read only `name` and
+`paths`; the other keys are for people and for the contract test, but the whole file must still be in the format above.
 
 ## 5. Marks left on a PR
 

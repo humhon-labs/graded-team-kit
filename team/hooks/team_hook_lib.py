@@ -1,7 +1,8 @@
 # Shared functions for the team hooks.
 # Source: graded-team-kit/team/hooks/. Copied into repos by apply.sh as .claude/hooks/. Do not edit the copy.
 # Formats follow team/INTERFACE.md. Python 3 standard library only (runs on the macOS system python 3.9).
-# Uses pyyaml when available; otherwise a small parser that reads only the INTERFACE.md formats.
+# YAML is read by one small reader for the INTERFACE.md formats, on every machine. No pyyaml, even when installed:
+# the grade must not depend on what a machine has. A file outside the formats is an error, never "nothing there".
 from __future__ import annotations
 
 import fnmatch
@@ -95,76 +96,211 @@ def _uncomment(line: str) -> str:
     return line
 
 
-def _mini_yaml_items(path: str) -> dict:
-    """Reads only the INTERFACE.md §3 format: '- id:' items under top-level keys; paths on one line or several [..]."""
-    out, cur_key, item, buf = {}, None, None, None
-    for raw in open(path, encoding="utf-8"):
+class ConfigError(Exception):
+    """A file the grade depends on is there but is not in its INTERFACE.md format. Callers report it and raise the
+    grade; they never read it as 'nothing configured'."""
+
+
+_ENTRY = re.compile(r"^([A-Za-z_][\w.-]*|\"[^\"]*\"|'[^']*'):(?:\s+(.*))?$")
+
+
+def _is_item(text: str) -> bool:
+    return text == "-" or text.startswith("- ")
+
+
+def _scalar(v: str, n: int) -> str:
+    v = v.strip()
+    if v[:1] in ("'", '"'):
+        if len(v) < 2 or v[-1] != v[0] or v[0] in v[1:-1]:
+            raise ConfigError(f"line {n}: the quoted value {v} is not closed on this line")
+        return v[1:-1]
+    if v[:1] in ("{", "[", "|", ">", "&", "!"):
+        raise ConfigError(f"line {n}: '{v[:1]}' values are not read here (only text, [a, b] lists and '- ' lists)")
+    return v
+
+
+def _flow_end(s: str) -> int:
+    """Index of the ']' that closes a '[a, b]' list, skipping quoted text. -1 when it is not closed."""
+    q = None
+    for i, ch in enumerate(s):
+        if q:
+            q = None if ch == q else q
+        elif ch in "'\"":
+            q = ch
+        elif ch == "]":
+            return i
+    return -1
+
+
+def _flow_items(s: str, n: int) -> list:
+    end = _flow_end(s)
+    items, cur, q = [], "", None
+    for ch in s[1:end]:
+        if q:
+            q = None if ch == q else q
+        elif ch in "'\"":
+            q = ch
+        elif ch == ",":
+            items.append(cur); cur = ""
+            continue
+        elif ch in "[{}":
+            raise ConfigError(f"line {n}: a '[' is not closed, or a list holds another list or a {{...}}")
+        cur += ch
+    if s[end + 1:].strip():
+        raise ConfigError(f"line {n}: text after ']'")
+    return [_scalar(x, n) for x in items + [cur] if x.strip()]
+
+
+def _inline(L: list, i: int, ind: int, v: str) -> tuple:
+    """The value that starts on line i with text v: a [a, b] list (may run over several lines) or plain text (may
+    continue on deeper-indented lines). Returns (value, next index)."""
+    n = L[i][0]
+    if v.startswith("["):
+        while _flow_end(v) < 0:
+            i += 1
+            if i >= len(L):
+                raise ConfigError(f"line {n}: '[' is not closed")
+            v += " " + L[i][2]
+        return _flow_items(v, n), i + 1
+    v, quoted = _scalar(v, n), v[:1] in ("'", '"')
+    i += 1
+    while not quoted and i < len(L) and L[i][1] > ind and not _is_item(L[i][2]) and not _ENTRY.match(L[i][2]):
+        v += " " + L[i][2]; i += 1
+    return v, i
+
+
+def _map(L: list, i: int, ind: int) -> tuple:
+    out = {}
+    while i < len(L) and L[i][1] == ind and not _is_item(L[i][2]):
+        n, m = L[i][0], _ENTRY.match(L[i][2])
+        if not m:
+            raise ConfigError(f"line {n}: expected 'key: value'")
+        k, v = _scalar(m.group(1), n), (m.group(2) or "").strip()
+        if k in out:
+            raise ConfigError(f"line {n}: key '{k}' appears twice")
+        if v:
+            out[k], i = _inline(L, i, ind, v)
+        elif i + 1 < len(L) and (L[i + 1][1] > ind or L[i + 1][1] == ind and _is_item(L[i + 1][2])):
+            out[k], i = _block(L, i + 1)  # '- ' items may sit at the indent of their key
+        else:
+            out[k], i = None, i + 1
+    if i < len(L) and L[i][1] > ind:
+        raise ConfigError(f"line {L[i][0]}: indented deeper than the lines above it")
+    return out, i
+
+
+def _list(L: list, i: int, ind: int) -> tuple:
+    out = []
+    while i < len(L) and L[i][1] == ind and _is_item(L[i][2]):
+        n, text = L[i][0], L[i][2]
+        rest = text[1:].lstrip(" ")
+        if not rest:
+            raise ConfigError(f"line {n}: '-' with nothing after it")
+        if _ENTRY.match(rest):  # '- id: x': a mapping whose keys line up with the first one
+            L[i] = (n, ind + len(text) - len(rest), rest)
+            v, i = _map(L, i, L[i][1])
+        else:
+            v, i = _inline(L, i, ind, rest)
+        out.append(v)
+    if i < len(L) and L[i][1] > ind:
+        raise ConfigError(f"line {L[i][0]}: indented deeper than the lines above it")
+    return out, i
+
+
+def _block(L: list, i: int) -> tuple:
+    return (_list if _is_item(L[i][2]) else _map)(L, i, L[i][1])
+
+
+def parse_yaml_subset(text: str):
+    """Reads the part of YAML the INTERFACE.md §3 and §4 formats use: 'key: value' lines, '- ' lists (of text or of
+    'key: value' groups), and [a, b] lists. Every value is text. Anything else raises ConfigError with the line
+    number; no line is skipped. One reader for every machine, so the result never depends on what is installed."""
+    L = []
+    for n, raw in enumerate(text.lstrip("\ufeff").splitlines(), 1):
         line = _uncomment(raw).rstrip()
-        if not line.strip():
+        body = line.lstrip(" ")
+        if not body.strip():
             continue
-        if buf is not None:
-            buf += " " + line.strip()
-            if "]" in line:
-                item["paths"] = _flow_list(buf); buf = None
-            continue
-        if not line.startswith(" ") and line.endswith(":") or re.match(r"^[A-Za-z_]+:\s*\[\]\s*$", line):
-            cur_key = line.split(":", 1)[0].strip(); out[cur_key] = []; item = None
-            continue
-        m = re.match(r"^\s*-\s+(\w+):\s*(.*)$", line)
-        if m and cur_key:
-            item = {}; out[cur_key].append(item)
-            k, v = m.group(1), m.group(2)
-        else:
-            m = re.match(r"^\s+(\w+):\s*(.*)$", line)
-            if not (m and item is not None):
-                continue
-            k, v = m.group(1), m.group(2)
-        if v.startswith("["):
-            if "]" in v:
-                item[k] = _flow_list(v)
-            else:
-                buf = v
-                if k != "paths":
-                    buf = None
-        else:
-            item[k] = _strip(v)
+        if body.startswith("\t"):
+            raise ConfigError(f"line {n}: a tab is used for indentation (use spaces)")
+        L.append((n, len(line) - len(body), body))
+    if L and L[0][2] == "---":
+        L.pop(0)
+    if not L:
+        return {}
+    out, i = _block(L, 0)
+    if i < len(L):
+        raise ConfigError(f"line {L[i][0]}: does not line up with the lines above it")
     return out
 
 
-def load_yaml(path: str) -> dict:
-    if not os.path.exists(path):
-        return {}
+def _read_yaml(path: str):
     try:
-        import yaml  # use it when installed
-        return yaml.safe_load(open(path, encoding="utf-8")) or {}
-    except ImportError:
-        return _mini_yaml_items(path)
-    except Exception:
-        return {}
+        with open(path, encoding="utf-8") as f:
+            return parse_yaml_subset(f.read())
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(str(e))
 
 
-def load_contracts(root: str) -> list:
+def _paths(item: dict, where: str) -> list:
+    p = item.get("paths")
+    if not isinstance(p, list) or not p or not all(isinstance(x, str) and x.strip() for x in p):
+        raise ConfigError(f'{where}paths must be a list with at least one path, e.g. paths: ["src/billing/**"]')
+    return p
+
+
+def load_risk_areas(root: str) -> dict:
+    """.team/risk-areas.yml as {"areas": [...], "shared": [...]} (INTERFACE.md §3). A missing file has no areas.
+    Raises ConfigError when the file is there but not in that format."""
+    out = {"areas": [], "shared": []}
+    path = os.path.join(root, ".team", "risk-areas.yml")
+    if not os.path.exists(path):
+        return out
+    data = _read_yaml(path)
+    if not isinstance(data, dict):
+        raise ConfigError("the top level must be the keys areas: and shared:")
+    extra = sorted(set(data) - set(out))
+    if extra:
+        raise ConfigError("unknown top-level key: " + ", ".join(extra) + " (only areas and shared are read)")
+    for group in out:
+        items = data.get(group) or []
+        if not isinstance(items, list):
+            raise ConfigError(f"{group}: must be a list of '- id:' items")
+        seen = set()
+        for n, a in enumerate(items, 1):
+            if not isinstance(a, dict) or not isinstance(a.get("id"), str) or not a["id"].strip():
+                raise ConfigError(f"{group} item {n}: needs an id")
+            where = f"{group} '{a['id']}': "
+            if a["id"] in seen:
+                raise ConfigError(where + "this id appears twice")
+            seen.add(a["id"])
+            _paths(a, where)
+            if group == "areas" and a.get("kind", "technical") not in ("business", "technical"):
+                raise ConfigError(where + f"kind must be business or technical, not {a.get('kind')!r}")
+        out[group] = items
+    return out
+
+
+def load_contracts(root: str) -> tuple:
+    """([{id, paths}], [error text]) for contracts/*.yml (INTERFACE.md §4). A file that is not in that format is
+    left out of the first list and named in the second, so callers can raise the grade for it."""
     d = os.path.join(root, "contracts")
+    out, errors = [], []
     if not os.path.isdir(d):
-        return []
-    out = []
+        return out, errors
     for name in sorted(os.listdir(d)):
         if not name.endswith((".yml", ".yaml")):
             continue
-        path = os.path.join(d, name)
         try:
-            import yaml
-            c = yaml.safe_load(open(path, encoding="utf-8")) or {}
-        except ImportError:
-            c = {}
-            for line in open(path, encoding="utf-8"):
-                m = re.match(r"^(name|paths):\s*(.*)$", line)
-                if m:
-                    c[m.group(1)] = _flow_list(m.group(2)) if m.group(2).startswith("[") else _strip(m.group(2))
-        except Exception:
-            continue
-        out.append({"id": c.get("name") or name.rsplit(".", 1)[0], "paths": c.get("paths") or []})
-    return out
+            c = _read_yaml(os.path.join(d, name))
+            if not isinstance(c, dict):
+                raise ConfigError("the top level must be 'key: value' lines")
+            cid = c.get("name")
+            out.append({"id": cid if isinstance(cid, str) and cid else name.rsplit(".", 1)[0],
+                        "paths": _paths(c, "")})
+        except ConfigError as e:
+            errors.append(f"contracts/{name}: {e}")
+    return out, errors
 
 
 def norm_path(p: str, root: str) -> str:
@@ -197,6 +333,11 @@ def overlap(a: str, b: str) -> bool:
     if a_glob and bb.startswith(ba):
         return True
     if b_glob and ba.startswith(bb):
+        return True
+    # A name without a glob may be a folder that does not exist yet, so it also covers everything under it.
+    if not a_glob and bb.startswith(a.rstrip("/") + "/"):
+        return True
+    if not b_glob and ba.startswith(b.rstrip("/") + "/"):
         return True
     return False
 

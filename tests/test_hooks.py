@@ -15,6 +15,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOKS = os.path.join(ROOT, "team", "hooks")
 PR_CHECK = os.path.join(ROOT, "team", "skills", "write-pr", "check_pr_body.py")
+CHECK_SETUP = os.path.join(ROOT, "team", "skills", "check-setup", "check.py")
 sys.path.insert(0, HOOKS)
 import team_hook_lib as L  # noqa: E402
 
@@ -34,8 +35,14 @@ def make_repo(path):
     sh(path, "git", "config", "commit.gpgsign", "false")
 
 
-def run_hook(name, payload, env_dir):
-    env = dict(os.environ, CLAUDE_PROJECT_DIR=env_dir)
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def run_hook(name, payload, env_dir, **extra_env):
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=env_dir, **extra_env)
     r = subprocess.run([sys.executable, os.path.join(HOOKS, name)], input=json.dumps(payload),
                        capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr
@@ -83,6 +90,14 @@ class LibTest(unittest.TestCase):
         self.assertTrue(L.overlap("src/billing/calc.py", "src/billing/**"))
         self.assertFalse(L.overlap("src/orders/**", "src/billing/**"))
 
+    def test_overlap_takes_a_name_without_a_glob_as_a_folder_too(self):
+        # a folder that does not exist yet cannot be told apart from a file, so a plain name covers both
+        self.assertTrue(L.overlap("src/payments", "src/payments/gateway/**"))
+        self.assertTrue(L.overlap("migrations/001_init.sql", "migrations"))
+        self.assertTrue(L.overlap("migrations", "migrations/**"))
+        self.assertFalse(L.overlap("src/billing-old/x.py", "src/billing"))
+        self.assertFalse(L.overlap("src/billing.py", "src/billing"))
+
     def test_norm_path(self):
         self.assertEqual(L.norm_path("`src/billing/**` (billing amount)", "/nonexistent"), "src/billing/**")
         self.assertEqual(L.norm_path("./src/a.py", "/nonexistent"), "src/a.py")
@@ -90,6 +105,110 @@ class LibTest(unittest.TestCase):
 
     def test_default_pattern(self):
         self.assertEqual(L.load_config("/nonexistent")["task_id_pattern"], r"[A-Z][A-Z0-9]+-\d+")
+
+
+DEFAULT_RISK = """# Format: graded-team-kit/team/INTERFACE.md §3. Add this repo's irreversible areas
+areas:
+  - id: ai-rules
+    name: AI rules and check criteria
+    kind: technical
+    paths: ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/rules/**", ".claude/skills/**",
+            ".claude/settings.json", ".claude/hooks/**", ".cursor/rules/**", ".team/**", "contracts/**"]
+    why: changing them changes every teammate's AI behavior and the check criteria
+shared: []
+"""
+BROKEN_RISK = 'areas:\n  - id: billing\n    kind: business\n    paths: ["src/billing/**"\n    why: x\nshared: []\n'
+UNREADABLE_RISK = {  # name -> (file text, part of the reason)
+    "bracket not closed": (BROKEN_RISK, "line 4"),
+    "tab indentation": ('areas:\n\t- id: billing\n\t  paths: ["src/billing/**"]\n', "tab"),
+    "top-level list": ('- id: billing\n  paths: ["src/billing/**"]\n', "areas"),
+    "flow mapping": ('areas: [{id: billing, paths: ["src/billing/**"]}]\n', "line 1"),
+    "block scalar": ('areas:\n  - id: billing\n    paths: ["src/billing/**"]\n    why: >\n      long text\n', "line 4"),
+    "misspelled top-level key": ('area:\n  - id: billing\n    paths: ["src/billing/**"]\n', "area"),
+    "same top-level key twice": ('areas:\n  - id: a\n    paths: ["a/**"]\nareas:\n  - id: b\n    paths: ["b/**"]\n',
+                                 "twice"),
+    "path instead of paths": ('areas:\n  - id: billing\n    path: "src/billing/**"\n', "paths"),
+    "paths is not a list": ('areas:\n  - id: billing\n    paths: src/billing/**\n', "paths"),
+    "paths is empty": ('shared:\n  - id: ui-kit\n    paths: []\n', "paths"),
+    "unknown kind": ('areas:\n  - id: billing\n    kind: busines\n    paths: ["src/billing/**"]\n', "kind"),
+    "item without id": ('areas:\n  - name: Billing\n    paths: ["src/billing/**"]\n', "id"),
+    "same id twice": ('areas:\n  - id: a\n    paths: ["a/**"]\n  - id: a\n    paths: ["b/**"]\n', "twice"),
+    "key not indented under its item": ('areas:\n  - id: billing\n  paths: ["src/billing/**"]\n', "line 3"),
+}
+
+
+class RiskAreasTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def load(self, text):
+        write(os.path.join(self.d, ".team", "risk-areas.yml"), text)
+        return L.load_risk_areas(self.d)
+
+    def test_reads_the_file_apply_sh_writes(self):
+        r = self.load(DEFAULT_RISK)
+        self.assertEqual([a["id"] for a in r["areas"]], ["ai-rules"])
+        self.assertEqual(len(r["areas"][0]["paths"]), 10)
+        self.assertEqual(r["areas"][0]["paths"][-1], "contracts/**")
+        self.assertEqual(r["areas"][0]["kind"], "technical")
+        self.assertEqual(r["shared"], [])
+
+    def test_reads_paths_written_one_per_line(self):
+        r = self.load('areas:\n  - id: billing   # money\n    kind: business\n    paths:\n'
+                      '      - "src/billing/**"\n      - src/settlement/**   # also money\n'
+                      '    why: charged amounts\n      need re-settlement\n')
+        self.assertEqual(r["areas"][0]["paths"], ["src/billing/**", "src/settlement/**"])
+        self.assertEqual(r["areas"][0]["why"], "charged amounts need re-settlement")
+
+    def test_reads_list_items_written_at_the_indent_of_their_key(self):
+        r = self.load('---\nareas:\n- id: billing\n  kind: business\n  paths:\n  - src/billing/**\n'
+                      'shared:\n- id: ui-kit\n  paths: ["web/shared/**"]\n')
+        self.assertEqual(r["areas"][0]["paths"], ["src/billing/**"])
+        self.assertEqual(r["shared"][0]["id"], "ui-kit")
+
+    def test_a_quoted_path_may_hold_a_comma_and_a_hash(self):
+        r = self.load("shared:\n  - id: x\n    paths: ['a,b/**', \"c #1/**\"]\n")
+        self.assertEqual(r["shared"][0]["paths"], ["a,b/**", "c #1/**"])
+
+    def test_a_missing_or_empty_file_has_no_areas(self):
+        self.assertEqual(L.load_risk_areas(self.d), {"areas": [], "shared": []})
+        self.assertEqual(self.load("# nothing yet\n"), {"areas": [], "shared": []})
+
+    def test_a_file_outside_the_format_raises_and_says_why(self):
+        for name, (text, why) in UNREADABLE_RISK.items():
+            with self.subTest(name):
+                with self.assertRaises(L.ConfigError) as cm:
+                    self.load(text)
+                self.assertIn(why, str(cm.exception))
+
+
+class ContractsTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def test_reads_the_interface_format_and_reports_unreadable_files(self):
+        write(os.path.join(self.d, "contracts", "signup.yml"),
+              'name: user.signup_completed      # shown in messages\nkind: event\npaths: ["auth/signup/**"]\n'
+              'consumers: [marketing-automation, signup-stats]\nmust_keep:\n'
+              '  - fires after email verification completes\n  - fires exactly once\n'
+              'test: tests/contracts/test_signup_completed.py\ngrade_on_semantic_change: 3\n')
+        write(os.path.join(self.d, "contracts", "orders.yaml"), 'paths:\n  - api/orders/**\n')
+        write(os.path.join(self.d, "contracts", "broken.yml"), 'name: x\npaths: ["api/x/**"\n')
+        write(os.path.join(self.d, "contracts", "nopaths.yml"), 'name: y\n')
+        write(os.path.join(self.d, "contracts", "README.md"), 'not a contract\n')
+        contracts, errors = L.load_contracts(self.d)
+        self.assertEqual(contracts, [{"id": "orders", "paths": ["api/orders/**"]},
+                                     {"id": "user.signup_completed", "paths": ["auth/signup/**"]}])
+        self.assertEqual(len(errors), 2)
+        self.assertIn("contracts/broken.yml", errors[0])
+        self.assertIn("contracts/nopaths.yml", errors[1])
+        self.assertIn("paths", errors[1])
 
 
 class PlanCheckTest(unittest.TestCase):
@@ -137,10 +256,106 @@ class PlanCheckTest(unittest.TestCase):
         self.assertIn("## Contracts touched", c)
         self.assertNotIn("## Change paths,", c)
 
+    BILLING_PLAN = ("## Change paths\n- src/billing/** (amount)\n## Contracts touched\n- none\n"
+                    "## Temporary assumptions\n- none\n")
+    DOCS_PLAN = "## Change paths\n- docs/readme.md\n## Contracts touched\n- none\n## Temporary assumptions\n- none\n"
+
+    def risk(self, text):
+        write(os.path.join(self.d, ".team", "risk-areas.yml"), text)
+
+    def test_unreadable_risk_areas_is_grade_3_never_nothing_touched(self):
+        self.risk(BROKEN_RISK)
+        out = self.plan(self.DOCS_PLAN)
+        c = self.ctx(out)
+        self.assertIn("expected grade 3", c)
+        self.assertIn(".team/risk-areas.yml cannot be read (line 4", c)
+        self.assertNotIn("Touched: nothing", c)
+        self.assertIn(".team/risk-areas.yml cannot be read (line 4", out["systemMessage"])
+
+    def test_risk_areas_that_is_a_list_at_the_top_is_grade_3_not_a_hook_error(self):
+        self.risk('- id: billing\n  paths: ["src/billing/**"]\n')
+        out = self.plan(self.BILLING_PLAN)
+        self.assertIn("expected grade 3", self.ctx(out))
+        self.assertNotIn("hook error", out["systemMessage"])
+
+    def test_risk_areas_breaking_mid_task_is_told_to_the_user(self):
+        self.plan(self.BILLING_PLAN)  # grade 3 already
+        self.risk(BROKEN_RISK)
+        out = self.plan(self.BILLING_PLAN)
+        self.assertIn(".team/risk-areas.yml cannot be read", out.get("systemMessage", ""))
+
+    def test_paths_written_one_per_line_are_matched(self):
+        self.risk('areas:\n  - id: billing\n    kind: business\n    paths:\n      - "src/billing/**"\n')
+        c = self.ctx(self.plan(self.BILLING_PLAN))
+        self.assertIn("expected grade 3", c)
+        self.assertIn("Stop point: billing", c)
+
+    def test_grade_does_not_depend_on_an_installed_yaml_module(self):
+        fake = os.path.join(self.d, "fake-site")
+        write(os.path.join(fake, "yaml.py"), "def safe_load(*a, **k):\n    return {}\n")
+        p = os.path.join(self.d, ".plan", "PROJ-7.md")
+        write(p, self.BILLING_PLAN)
+        out = run_hook("team_plan_check.py", {"cwd": self.d, "tool_input": {"file_path": p}}, self.d, PYTHONPATH=fake)
+        self.assertIn("expected grade 3", self.ctx(out))
+
+    def test_area_named_without_a_glob_covers_a_folder_that_does_not_exist_yet(self):
+        self.risk('areas:\n  - id: schema\n    kind: technical\n    paths: ["migrations"]\n')
+        out = self.plan("## Change paths\n- migrations/001_init.sql (first migration)\n## Contracts touched\n- none\n"
+                        "## Temporary assumptions\n- none\n")
+        self.assertIn("expected grade 3", self.ctx(out))
+
+    def test_contract_paths_written_one_per_line_are_matched(self):
+        write(os.path.join(self.d, "contracts", "billing.yml"), 'name: billing.api\npaths:\n  - "src/billing/api/**"\n')
+        self.risk("areas: []\nshared: []\n")
+        c = self.ctx(self.plan(self.BILLING_PLAN))
+        self.assertIn("expected grade 2", c)
+        self.assertIn("billing.api(contract)", c)
+
+    def test_unreadable_contract_is_at_least_grade_2(self):
+        write(os.path.join(self.d, "contracts", "orders.yml"), 'name: orders.api\npaths: ["api/orders/**"\n')
+        out = self.plan(self.DOCS_PLAN)
+        c = self.ctx(out)
+        self.assertIn("expected grade 2", c)
+        self.assertIn("contracts/orders.yml cannot be read", c)
+        self.assertNotIn("Touched: nothing", c)
+        self.assertIn("contracts/orders.yml cannot be read", out["systemMessage"])
+
     def test_not_a_plan_file_is_ignored(self):
         p = os.path.join(self.d, "README.md")
         open(p, "w").write("## Change paths\n- src/billing/**\n")
         self.assertEqual(run_hook("team_plan_check.py", {"cwd": self.d, "tool_input": {"file_path": p}}, self.d), {})
+
+
+class CheckSetupTest(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        make_repo(self.d)
+        shutil.copytree(HOOKS, os.path.join(self.d, ".claude", "hooks"), ignore=shutil.ignore_patterns("__pycache__"))
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def check(self, risk_text):
+        write(os.path.join(self.d, ".team", "risk-areas.yml"), risk_text)
+        r = subprocess.run([sys.executable, "-I", "-B", CHECK_SETUP, self.d], capture_output=True, encoding="utf-8")
+        return r.returncode, r.stdout + r.stderr
+
+    def test_readable_risk_areas_passes_the_format_item(self):
+        _, out = self.check(DEFAULT_RISK)
+        self.assertIn("✅ required repo · .team/risk-areas.yml format", out)
+
+    def test_risk_areas_outside_the_format_fails_a_required_item(self):
+        for name in ("bracket not closed", "top-level list", "path instead of paths", "unknown kind"):
+            with self.subTest(name):
+                code, out = self.check(UNREADABLE_RISK[name][0])
+                self.assertEqual(code, 1)
+                self.assertIn("❌ required repo · .team/risk-areas.yml format", out)
+                self.assertNotIn("Traceback", out)
+
+    def test_unreadable_contract_fails_a_required_item(self):
+        write(os.path.join(self.d, "contracts", "orders.yml"), 'name: orders.api\npaths: ["api/orders/**"\n')
+        _, out = self.check(DEFAULT_RISK)
+        self.assertIn("❌ required repo · contracts/ format: contracts/orders.yml", out)
 
 
 class CommitCheckTest(unittest.TestCase):
