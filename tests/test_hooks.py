@@ -417,6 +417,49 @@ class PrBodyCheckTest(unittest.TestCase):
         self.assertEqual(self.run_check(GOOD_BODY, "--title", "fix: total")[0], 2)
 
 
+class ApplyLicenseTest(unittest.TestCase):
+    NOTICE = os.path.join(".claude", "LICENSE.graded-team-kit.txt")
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        make_repo(self.d)
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def apply(self):
+        return sh(ROOT, "bash", os.path.join(ROOT, "apply.sh"), self.d, "backend")
+
+    def read(self, rel):
+        with open(os.path.join(self.d, rel), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_license_travels_with_the_copied_files(self):
+        out = self.apply()
+        notice = self.read(self.NOTICE)
+        with open(os.path.join(ROOT, "LICENSE"), encoding="utf-8") as f:
+            self.assertTrue(notice.endswith(f.read()))  # the full license text, unchanged
+        self.assertIn(self.NOTICE.replace(os.sep, "/"), out)
+
+    def test_the_notice_says_which_files_it_covers_and_that_the_rest_is_not(self):
+        self.apply()
+        head = self.read(self.NOTICE).split("MIT License")[0]
+        for part in (".claude/rules/team.md", ".claude/hooks/team_*.py", ".claude/skills/"):
+            self.assertIn(part, head)
+        for skill in sorted(os.listdir(os.path.join(ROOT, "team", "skills"))):
+            self.assertIn(skill, head)
+        self.assertIn("does not cover the rest of this repository", head)
+
+    def test_it_does_not_touch_the_repo_own_license_and_is_the_same_after_a_second_run(self):
+        with open(os.path.join(self.d, "LICENSE"), "w", encoding="utf-8") as f:
+            f.write("Proprietary. All rights reserved.\n")
+        self.apply()
+        first = self.read(self.NOTICE)
+        self.apply()
+        self.assertEqual(self.read(self.NOTICE), first)
+        self.assertEqual(self.read("LICENSE"), "Proprietary. All rights reserved.\n")
+
+
 class WorktreeCleanTest(unittest.TestCase):
     def setUp(self):
         self.base = tempfile.mkdtemp()

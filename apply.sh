@@ -10,6 +10,8 @@
 #   - Copies the shared files again from the source: .claude/rules/team.md, team-grade.md, area-<area>.md, and
 #     every skill in team/skills/. Copies are not edited in the repo.
 #   - Copies the team hooks (team/hooks/*.py) to .claude/hooks/.
+#   - Writes .claude/LICENSE.graded-team-kit.txt: this kit's license, with a line on top saying it covers only
+#     the copied files. The repo's own LICENSE is not touched.
 #   - .claude/settings.json: copies it when missing; otherwise adds only what is missing to permissions deny/ask
 #     and hooks (the same command only once). Nothing in the repo's file is removed.
 #   - frontend area: adds the Playwright MCP server to .mcp.json (used by the verify skill), approves it in the
@@ -61,13 +63,26 @@ for hk in "$G"/team/hooks/*.py; do
   cp "$hk" "$R/.claude/hooks/$(basename "$hk")"
 done
 say ".claude/hooks/team_*.py" "<- team/hooks/ (plan check, commit check, worktree cleanup)"
+SKILLS=""
 for sk in "$G"/team/skills/*/; do
   n=$(basename "$sk")
+  SKILLS="${SKILLS:+$SKILLS, }$n"
   rm -rf "$R/.claude/skills/$n"
   cp -R "$sk" "$R/.claude/skills/$n"
   find "$R/.claude/skills/$n" -name '__pycache__' -type d -prune -exec rm -rf {} +
   say ".claude/skills/$n/" "<- team/skills/$n/"
 done
+# The copies stay under this kit's license, and the license asks that its text travels with them. The lines on top
+# keep it from being read as the license of the repo itself.
+{
+  echo "This notice covers only the files that graded-team-kit's apply.sh copied into this repository:"
+  echo ".claude/rules/team.md, .claude/rules/team-grade.md, .claude/rules/area-*.md, .claude/hooks/team_*.py,"
+  echo "and these folders under .claude/skills/: $SKILLS."
+  echo "It does not cover the rest of this repository."
+  echo
+  cat "$G/LICENSE"
+} > "$R/.claude/LICENSE.graded-team-kit.txt"
+say ".claude/LICENSE.graded-team-kit.txt" "<- LICENSE (covers the copied files only)"
 
 # 2. settings.json: copy when missing, otherwise merge deny/ask and hooks
 if [ -f "$R/.claude/settings.json" ]; then
@@ -183,7 +198,7 @@ echo
 lines=$(wc -l < "$R/CLAUDE.md" | tr -d ' ')
 if [ "$lines" -le 200 ]; then echo "  CLAUDE.md: $lines lines (within 200)"; else echo "  ! CLAUDE.md: $lines lines, over 200"; fi
 if [ -f "$R/.gitignore" ] && grep -qE '^/?\.claude/?\*?$' "$R/.gitignore"; then
-  echo "  ! .gitignore ignores .claude. Add !.claude/rules/, !.claude/skills/, !.claude/hooks/ and !.claude/settings.json exceptions so the team shares them"
+  echo "  ! .gitignore ignores .claude. Add !.claude/rules/, !.claude/skills/, !.claude/hooks/, !.claude/settings.json and !.claude/LICENSE.graded-team-kit.txt exceptions so the team shares them"
 fi
 if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("worktree",{}).get("bgIsolation")=="none" else 1)' "$R/.claude/settings.json" 2>/dev/null; then
   echo "  ! .claude/settings.json has worktree.bgIsolation: none. Background sessions would edit the shared checkout (team rules §8). Remove it"
