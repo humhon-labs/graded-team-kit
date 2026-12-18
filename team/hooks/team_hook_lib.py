@@ -66,7 +66,9 @@ def load_config(root: str) -> dict:
     path = os.path.join(root, ".team", "config.yml")
     if not os.path.exists(path):
         return cfg
-    for line in open(path, encoding="utf-8"):
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    for line in lines:
         if line.lstrip().startswith("#") or ":" not in line or line.startswith(" "):
             continue
         k, v = line.split(":", 1)
@@ -418,6 +420,20 @@ def git(root: str, *args: str) -> str:
         return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, timeout=5).stdout.strip()
     except Exception:
         return ""
+
+
+def read_json(path: str, default=None):
+    """The JSON in a state file, or `default` when the file is missing or cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def write_json(path: str, data) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
 
 
 def state_dir(root: str) -> str:

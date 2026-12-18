@@ -15,7 +15,10 @@
 #   - .claude/settings.json: copies it when missing; otherwise adds only what is missing to permissions deny/ask
 #     and hooks (the same command only once). Nothing in the repo's file is removed.
 #   - frontend area: adds the Playwright MCP server to .mcp.json (used by the verify skill), approves it in the
-#     shared settings.json so it also works in worktrees, and ignores .playwright-mcp/ in .gitignore.
+#     shared settings.json so it also works in worktrees, and ignores .playwright-mcp/ in .gitignore. A "playwright"
+#     entry that is already there and is not the one this kit installs is left as it is and not approved.
+#   - Looks before it changes anything. It stops, with the repo untouched, when .claude/settings.json or .mcp.json
+#     cannot be read as JSON, or when a skill folder it would replace was not installed by this kit.
 #   - Creates CLAUDE.md (from project-template/), .team/config.yml and .team/risk-areas.yml only when missing.
 #     Existing files are left untouched.
 # What it does not do
@@ -39,6 +42,59 @@ done
 
 say() { printf '  %-34s %s\n' "$1" "$2"; }
 echo "Target: $R"
+
+# 0. Look before changing anything. A problem found here stops the run with the repo untouched; found later, it
+#    would leave the rules and skills copied but the hooks not registered.
+problems="$(python3 - "$R" <<'PY'
+import json, os, sys
+R = sys.argv[1]
+def load(rel):
+    path = os.path.join(R, rel)
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except ValueError as e:
+        print(f"{rel} is not valid JSON ({e})")
+        return {}
+    if not isinstance(data, dict):
+        print(f"{rel} must hold one {{...}} object")
+        return {}
+    return data
+def want(rel, name, value, kind, what):
+    if value is not None and not isinstance(value, kind):
+        print(f'{rel}: "{name}" must be {what}')
+        return False
+    return True
+s = load(".claude/settings.json")
+perm = s.get("permissions")
+if want(".claude/settings.json", "permissions", perm, dict, "an object"):
+    for key in ("deny", "ask"):
+        want(".claude/settings.json", "permissions." + key, (perm or {}).get(key), list, "a list")
+hooks = s.get("hooks")
+if want(".claude/settings.json", "hooks", hooks, dict, "an object"):
+    for event, groups in (hooks or {}).items():
+        ok = isinstance(groups, list) and all(isinstance(g, dict) and isinstance(g.get("hooks", []), list)
+                                              and all(isinstance(h, dict) for h in g.get("hooks", [])) for g in groups)
+        if not ok:
+            print(f'.claude/settings.json: "hooks.{event}" must be a list of {{"hooks": [...]}} groups')
+want(".claude/settings.json", "enabledMcpjsonServers", s.get("enabledMcpjsonServers"), list, "a list")
+want(".mcp.json", "mcpServers", load(".mcp.json").get("mcpServers"), dict, "an object")
+PY
+)"
+for sk in "$G"/team/skills/*/; do
+  n=$(basename "$sk")
+  [ -e "$R/.claude/skills/$n" ] || continue
+  grep -qs "Source: graded-team-kit/team/skills/$n/" "$R/.claude/skills/$n/SKILL.md" && continue
+  problems="${problems:+$problems
+}.claude/skills/$n/ is already there and was not installed by this kit, and apply.sh would replace it. Rename or remove it (or make it call the kit's skill)"
+done
+if [ -n "$problems" ]; then
+  echo "Nothing was changed. Fix this and run again:" >&2
+  printf '%s\n' "$problems" | sed 's/^/  ! /' >&2
+  exit 1
+fi
 
 # 1. Shared files: copy again from the source
 mkdir -p "$R/.claude/rules" "$R/.claude/skills" "$R/.claude/hooks" "$R/.team"
@@ -136,14 +192,22 @@ if madd:
     save(mp, m)
     print(f"  {'.mcp.json':<34} added MCP server(s): {', '.join(madd)}")
 # Approve area MCP servers in the shared settings.json. Approvals in settings.local.json are outside git and do
-# not follow into worktrees.
+# not follow into worktrees. An approval is by name and lets the entry's command run on every teammate's machine
+# without a prompt, so only the entry this kit installs is approved. Any other entry under the same name is for a
+# person to read and approve.
 sp = os.path.join(R, ".claude/settings.json"); st = load(sp); eadd = []
 for a in areas:
-    for name in mcp.get(a, {}):
-        if name in (m.get("mcpServers") or {}):
-            en = st.setdefault("enabledMcpjsonServers", [])
-            if name not in en:
-                en.append(name); eadd.append(name)
+    for name, conf in mcp.get(a, {}).items():
+        have = (m.get("mcpServers") or {}).get(name)
+        if have is None or name in (st.get("enabledMcpjsonServers") or []):
+            continue
+        if have != conf:
+            cmd = have.get("command") if isinstance(have, dict) else have
+            print(f"  ! .mcp.json already has a \"{name}\" server that is not the one this kit installs "
+                  f"(command: {cmd}). It was left as it is and NOT approved. Read it, then approve it yourself "
+                  f"(enabledMcpjsonServers in .claude/settings.json) or replace it with: {json.dumps({name: conf})}")
+            continue
+        st.setdefault("enabledMcpjsonServers", []).append(name); eadd.append(name)
 if eadd:
     save(sp, st)
     print(f"  {'.claude/settings.json':<34} approved MCP server(s): {', '.join(eadd)}")
@@ -184,13 +248,15 @@ areas:
     name: AI rules and check criteria
     kind: technical
     paths: ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/rules/**", ".claude/skills/**",
-            ".claude/settings.json", ".claude/hooks/**", ".cursor/rules/**", ".team/**", "contracts/**"]
+            ".claude/settings.json", ".claude/hooks/**", ".cursor/rules/**", ".team/**", "contracts/**",
+            ".mcp.json"]
     why: changing them changes every teammate's AI behavior and the check criteria
 shared: []
 YML
   say ".team/risk-areas.yml" "<- default (includes ai-rules)"
 fi
 grep -q 'id: ai-rules' "$R/.team/risk-areas.yml" || echo "  ! .team/risk-areas.yml has no ai-rules item. Add it (INTERFACE.md §3)"
+grep -q '\.mcp\.json' "$R/.team/risk-areas.yml" || echo "  ! .team/risk-areas.yml does not list .mcp.json. Add \".mcp.json\" to the paths of the ai-rules item: a change there changes what runs on every teammate's machine (INTERFACE.md §3)"
 
 # 4. Things to check
 echo

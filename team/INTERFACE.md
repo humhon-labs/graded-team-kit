@@ -86,9 +86,13 @@ under `areas` without `kind` is taken as `technical`. Write `shared: []` (or lea
     name: AI rules and check criteria
     kind: technical
     paths: ["CLAUDE.md", "AGENTS.md", "GEMINI.md", ".claude/rules/**", ".claude/skills/**",
-            ".claude/settings.json", ".claude/hooks/**", ".cursor/rules/**", ".team/**", "contracts/**"]
+            ".claude/settings.json", ".claude/hooks/**", ".cursor/rules/**", ".team/**", "contracts/**",
+            ".mcp.json"]
     why: changing them changes every teammate's AI behavior and the check criteria
 ```
+
+`.mcp.json` is in the list because an MCP server approved in the shared `.claude/settings.json` is approved by name:
+a change to its command in `.mcp.json` runs on every teammate's machine without a prompt.
 
 ## 4. `contracts/<contract name>.yml`
 

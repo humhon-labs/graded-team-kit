@@ -43,7 +43,8 @@ def main() -> None:
         return
     key = m.group(0)
 
-    sec = L.plan_sections(open(fp, encoding="utf-8").read())
+    with open(fp, encoding="utf-8") as f:
+        sec = L.plan_sections(f.read())
     missing = [s for s in L.PLAN_SECTIONS if L.section(sec, s) is None]
     paths = [L.norm_path(p, root) for p in (L.section(sec, "Change paths") or []) if not L.is_none(p)]
     paths = [p for p in paths if p and not L.in_plan_dir(p, plan_dir)]
@@ -105,10 +106,11 @@ def main() -> None:
 
     # compare with last time
     sp = os.path.join(L.state_dir(root), f"plan-{key}.json")
-    prev = json.load(open(sp)) if os.path.exists(sp) else None
+    prev = L.read_json(sp)  # None on the first run, and when the state file cannot be read
+    prev = prev if isinstance(prev, dict) else None
     hit_ids = {f"{h[1]}:{h[2]}" for h in hits}
     now_ids = sorted(hit_ids | {f"unreadable:{u[1]}" for u in unreadable})
-    json.dump({"grade": grade, "hits": now_ids, "paths": sorted(set(paths))}, open(sp, "w"))
+    L.write_json(sp, {"grade": grade, "hits": now_ids, "paths": sorted(set(paths))})
     new_ids = sorted(set(now_ids) - set(prev.get("hits", []))) if prev is not None else []
     # Paths to compare with: none on the first run, in a state file from before paths were stored, or while the
     # plan had no paths yet (filling in a draft is not growth).
