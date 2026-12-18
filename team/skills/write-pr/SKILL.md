@@ -84,6 +84,8 @@ git push -u origin "$(git branch --show-current)"
 
 Do not delete a section that has nothing in it; write "none". A blank and "none" are different. `check_pr_body.py` fails when a section is missing or empty.
 
+Under `## Expected grade` it also fails when the first line does not start with the grade, when a question line has no `yes` or `no` or no evidence after it, when a `<...>` from the template is left, and when the grade is lower than the answers give (a `yes` on the first two questions is 3, on the third 2) or lower than the `(plan check N)` grade on the `Paths` line. Keep the grade digit, the question labels and `yes`/`no` as written, whatever language the body is in.
+
 ```markdown
 ## Purpose
 - Issue: PROJ-123 (what it is, one line) <issue URL>

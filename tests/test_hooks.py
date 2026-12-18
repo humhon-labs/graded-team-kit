@@ -320,6 +320,35 @@ class PlanCheckTest(unittest.TestCase):
         self.assertNotIn("Touched: nothing", c)
         self.assertIn("contracts/orders.yml cannot be read", out["systemMessage"])
 
+    def test_change_paths_added_at_the_same_grade_are_told_to_the_user(self):
+        self.plan(self.DOCS_PLAN)
+        out = self.plan(self.DOCS_PLAN.replace("- docs/readme.md\n", "- docs/readme.md\n- src/orders/**\n- infra/deploy.yml\n"))
+        self.assertIn("expected grade 1", self.ctx(out))
+        self.assertIn("change paths added: infra/deploy.yml, src/orders/**", out["systemMessage"])
+        self.assertIn("Change paths added since the last check: infra/deploy.yml, src/orders/**", self.ctx(out))
+        self.assertIn("team rules §2", self.ctx(out))
+
+    def test_a_path_inside_an_earlier_pattern_is_not_growth(self):
+        wide = self.DOCS_PLAN.replace("- docs/readme.md\n", "- docs/readme.md\n- src/orders/**\n- web\n")
+        self.plan(wide)
+        out = self.plan(wide.replace("- web\n", "- web\n- src/orders/api.py\n- web/pages/home.tsx\n- docs/readme.md\n"))
+        self.assertNotIn("systemMessage", out)
+        self.assertNotIn("Change paths added", self.ctx(out))
+
+    def test_a_wider_pattern_than_before_is_growth(self):
+        self.plan(self.DOCS_PLAN.replace("- docs/readme.md\n", "- src/orders/api.py\n"))
+        out = self.plan(self.DOCS_PLAN.replace("- docs/readme.md\n", "- src/orders/**\n"))
+        self.assertIn("change paths added: src/orders/**", out["systemMessage"])
+
+    def test_filling_in_an_empty_plan_or_an_older_state_file_is_not_growth(self):
+        self.plan("## Change paths\n## Contracts touched\n- none\n## Temporary assumptions\n- none\n")
+        self.assertNotIn("systemMessage", self.plan(self.DOCS_PLAN))  # first paths written: a draft, not growth
+        state = os.path.join(self.d, ".git", "team-hook-state", "plan-PROJ-7.json")
+        write(state, '{"grade": 1, "hits": []}')  # written before paths were stored
+        self.assertNotIn("systemMessage", self.plan(self.DOCS_PLAN))
+        out = self.plan(self.DOCS_PLAN.replace("- docs/readme.md\n", "- docs/readme.md\n- src/orders/**\n"))
+        self.assertIn("change paths added: src/orders/**", out["systemMessage"])
+
     def test_not_a_plan_file_is_ignored(self):
         p = os.path.join(self.d, "README.md")
         open(p, "w").write("## Change paths\n- src/billing/**\n")
@@ -412,6 +441,65 @@ class PrBodyCheckTest(unittest.TestCase):
         code, out = self.run_check(GOOD_BODY.replace("- Who else must know: no — internal only\n", ""))
         self.assertEqual(code, 1)
         self.assertIn("Who else must know", out)
+
+    NO = "- Persists after rollback: no — no storage change\n- Service-wide impact: no — one handler\n"
+
+    def grade(self, text):
+        """Run the check on GOOD_BODY with the text under ## Expected grade replaced."""
+        head, rest = GOOD_BODY.split("## Expected grade\n")
+        return self.run_check(head + "## Expected grade\n" + text + rest[rest.index("\n## Key decisions"):])
+
+    def test_expected_grade_starts_with_the_grade(self):
+        code, out = self.grade("Reason: small change\n" + self.NO + "- Who else must know: no — internal only\n")
+        self.assertEqual(code, 1)
+        self.assertIn("must start with the grade", out)
+        code, out = self.grade("9. Reason: x\n" + self.NO + "- Who else must know: no — internal only\n")
+        self.assertEqual(code, 1)
+
+    def test_each_question_needs_yes_or_no(self):
+        code, out = self.grade("1. Reason: x\n- Persists after rollback:\n- Service-wide impact: maybe — y\n"
+                               "- Who else must know: no — internal only\n")
+        self.assertEqual(code, 1)
+        self.assertIn("needs 'yes' or 'no': Persists after rollback, Service-wide impact", out)
+
+    def test_each_answer_needs_its_evidence(self):
+        code, out = self.grade("1. Reason: x\n- Persists after rollback: no\n- Service-wide impact: no —\n"
+                               "- Who else must know: no — internal only\n")
+        self.assertEqual(code, 1)
+        self.assertIn("no evidence: Persists after rollback, Service-wide impact", out)
+
+    def test_the_unfilled_template_is_rejected(self):
+        code, out = self.grade("<1|2|3>. Reason: <the question that set the grade and why, one line>\n"
+                               "- Persists after rollback: <yes|no> — <evidence>\n"
+                               "- Service-wide impact: <yes|no> — <evidence>\n"
+                               "- Who else must know: <yes (who)|no> — <evidence>\n")
+        self.assertEqual(code, 1)
+        self.assertIn("<yes|no>", out)
+
+    def test_grade_lower_than_the_answers_give_is_rejected(self):
+        code, out = self.grade("1. Reason: x\n- Persists after rollback: yes — adds a DB column\n"
+                               "- Service-wide impact: no — one handler\n- Who else must know: no — internal only\n")
+        self.assertEqual(code, 1)
+        self.assertIn("says 1, but the answers give 3 (Persists after rollback: yes)", out)
+        who = self.NO + "- Who else must know: yes, product owner — shows another org's user names\n"
+        self.assertEqual(self.grade("1. Reason: x\n" + who)[0], 1)
+        self.assertEqual(self.grade("2. Reason: x\n" + who)[0], 0)
+        self.assertEqual(self.grade("3. Reason: tech lead asked\n" + who)[0], 0)  # higher is always allowed
+
+    def test_grade_lower_than_the_plan_check_grade_is_rejected(self):
+        answers = self.NO + "- Who else must know: no — internal only\n- Paths: billing(areas) (plan check 3)\n"
+        code, out = self.grade("2. Reason: x\n" + answers)
+        self.assertEqual(code, 1)
+        self.assertIn("plan check 3", out)
+        self.assertEqual(self.grade("3. Reason: risk area billing\n" + answers)[0], 0)
+
+    def test_the_example_in_the_grade_rules_passes(self):
+        with open(os.path.join(ROOT, "team", "GRADE.md"), encoding="utf-8") as f:
+            block = f.read().split("## How to decide")[1].split("```")[1]
+        example = "".join(line.strip() + "\n" for line in block.strip().splitlines())
+        self.assertIn("Who else must know: yes", example)
+        code, out = self.grade(example)
+        self.assertEqual(code, 0, out)
 
     def test_title_without_key_asks(self):
         self.assertEqual(self.run_check(GOOD_BODY, "--title", "fix: total")[0], 2)

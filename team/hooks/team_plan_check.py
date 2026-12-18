@@ -9,7 +9,8 @@
 #      A risk-areas.yml or contract file that is there but cannot be read is never taken as "nothing touched":
 #      the grade is 3 (risk-areas.yml) or at least 2 (a contract) until the file is fixed.
 #   3. Returns the result to Claude (used on the plan confirmation screen and in the PR's expected grade).
-#   4. Tells the user when the touched areas grew or the grade went up since last time.
+#   4. Tells the user when change paths were added, the touched areas grew or the grade went up since last time.
+#      A path already inside an earlier one (src/orders/api.py after src/orders/**) is not an addition.
 # Never blocks work. Always exits 0.
 from __future__ import annotations
 
@@ -107,20 +108,29 @@ def main() -> None:
     prev = json.load(open(sp)) if os.path.exists(sp) else None
     hit_ids = {f"{h[1]}:{h[2]}" for h in hits}
     now_ids = sorted(hit_ids | {f"unreadable:{u[1]}" for u in unreadable})
-    json.dump({"grade": grade, "hits": now_ids}, open(sp, "w"))
+    json.dump({"grade": grade, "hits": now_ids, "paths": sorted(set(paths))}, open(sp, "w"))
     new_ids = sorted(set(now_ids) - set(prev.get("hits", []))) if prev is not None else []
-    grew = prev is not None and (grade > prev.get("grade", 1) or bool(new_ids))
+    # Paths to compare with: none on the first run, in a state file from before paths were stored, or while the
+    # plan had no paths yet (filling in a draft is not growth).
+    before = (prev or {}).get("paths") or []
+    added = [p for p in sorted(set(paths)) if not any(L.covers(q, p) for q in before)] if before else []
+    grew = prev is not None and (grade > prev.get("grade", 1) or bool(new_ids) or bool(added))
     user_msg = ""
     if prev is None or grew:
         new_hits = [i for i in new_ids if i in hit_ids]
-        what = ("first run" if prev is None
-                else f"grade {prev.get('grade')} -> {grade}, newly touched: {', '.join(new_hits) or 'nothing'}")
-        user_msg = f"Plan check {key}: path-based expected grade {grade} ({what})"
+        added_text = ", ".join(added[:8]) + (f" and {len(added) - 8} more" if len(added) > 8 else "")
+        what = ["first run"] if prev is None else (
+            ([f"grade {prev.get('grade')} -> {grade}"] if grade != prev.get("grade") else [])
+            + (["newly touched: " + ", ".join(new_hits)] if new_hits else [])
+            + (["change paths added: " + added_text] if added else []))
+        user_msg = f"Plan check {key}: path-based expected grade {grade}" + (f" ({', '.join(what)})" if what else "")
         for u in unreadable:
             if prev is None or f"unreadable:{u[1]}" in new_ids:
                 user_msg += "\n" + u[2]
         if dd and prev is None:
             user_msg += "\n" + L.DOMAIN_DOCS_WARNING.format(why=dd)
+        if added:
+            lines.append("Change paths added since the last check: " + added_text)
         if grew:
             lines.append("The scope grew or the grade went up since last time. If change paths were added, confirm "
                          "the user was asked and answered (team rules §2). If it is now grade 3, stop and get approval")

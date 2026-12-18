@@ -342,6 +342,14 @@ def overlap(a: str, b: str) -> bool:
     return False
 
 
+def covers(old: str, new: str) -> bool:
+    """True when everything `new` can match was already inside `old`. src/billing/** covers src/billing/calc.py,
+    and so does the plain name src/billing (see overlap)."""
+    if old == new or fnmatch.fnmatch(new, old):
+        return True
+    return _base(old) == old and new.startswith(old.rstrip("/") + "/")
+
+
 def plan_sections(text: str) -> dict:
     """Collect the '- ' lines under each '## Heading'. Headings are matched case-insensitively by callers."""
     out, cur = {}, None
