@@ -393,6 +393,19 @@ def domain_docs_problem(cfg: dict, root: str) -> str:
     return ("domain_docs files not found: " + ", ".join(missing)) if missing else ""
 
 
+DEFAULT_KEEP_IGNORED = (".env", ".env.*", "*.local")
+
+
+def keep_ignored_patterns(cfg: dict) -> list:
+    """Name patterns of ignored files a person may have written by hand (worktree_keep_ignored in .team/config.yml,
+    INTERFACE.md §2). A list in the config replaces the default; [] turns the protection off."""
+    raw = cfg.get("worktree_keep_ignored")
+    if raw is None:
+        return list(DEFAULT_KEEP_IGNORED)
+    raw = raw.strip()
+    return _flow_list(raw) if raw.startswith("[") else ([_strip(raw)] if raw else [])
+
+
 def in_plan_dir(p: str, plan_dir: str) -> bool:
     """True when a change path is inside the plan folder. Plan files ride along in every task PR, so they are left
     out of risk-area matching (team-grade.md)."""
