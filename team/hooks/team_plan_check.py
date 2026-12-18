@@ -6,6 +6,8 @@
 #   2. Matches change paths against .team/risk-areas.yml and contracts/ to compute a path-based expected grade (1-3).
 #      Paths inside the plan folder (plan_dir) are left out. The grade from *what* changes is decided separately by
 #      the AI with the grading questions in team-grade.md.
+#      A risk-areas.yml or contract file that is there but cannot be read is never taken as "nothing touched":
+#      the grade is 3 (risk-areas.yml) or at least 2 (a contract) until the file is fixed.
 #   3. Returns the result to Claude (used on the plan confirmation screen and in the PR's expected grade).
 #   4. Tells the user when the touched areas grew or the grade went up since last time.
 # Never blocks work. Always exits 0.
@@ -46,7 +48,18 @@ def main() -> None:
     paths = [p for p in paths if p and not L.in_plan_dir(p, plan_dir)]
     contracts = [p for p in (L.section(sec, "Contracts touched") or []) if not L.is_none(p)]
 
-    risk = L.load_yaml(os.path.join(root, ".team", "risk-areas.yml"))
+    unreadable = []  # (grade, id, message): a file the grade depends on is there but cannot be read
+    try:
+        risk = L.load_risk_areas(root)
+    except L.ConfigError as e:
+        risk = {"areas": [], "shared": []}
+        unreadable.append((3, "risk-areas.yml", f"⚠ .team/risk-areas.yml cannot be read ({e}). Risk areas could not "
+                           "be matched, so the path-based grade is 3 until the file is fixed (INTERFACE §3)"))
+    contract_defs, contract_errors = L.load_contracts(root)
+    for err in contract_errors:
+        name, _, why = err.partition(": ")
+        unreadable.append((2, name, f"⚠ {name} cannot be read ({why}). Its paths could not be matched, so the "
+                           "path-based grade is at least 2 until the file is fixed (INTERFACE §4)"))
     hits = []  # (grade, group, id, name, kind)
     for a in risk.get("areas") or []:
         if any(L.overlap(p, L.norm_path(r, root)) for p in paths for r in a.get("paths") or []):
@@ -54,10 +67,10 @@ def main() -> None:
     for a in risk.get("shared") or []:
         if any(L.overlap(p, L.norm_path(r, root)) for p in paths for r in a.get("paths") or []):
             hits.append((2, "shared", a.get("id"), a.get("name") or a.get("id"), ""))
-    for c in L.load_contracts(root):
+    for c in contract_defs:
         if any(L.overlap(p, L.norm_path(r, root)) for p in paths for r in c.get("paths") or []):
             hits.append((2, "contract", c["id"], c["id"], ""))
-    grade = max([h[0] for h in hits] + [2 if contracts else 1])
+    grade = max([h[0] for h in hits] + [u[0] for u in unreadable] + [2 if contracts else 1])
 
     lines = [f"[plan check] {key} expected grade {grade} (path-based)",
              "This grade only looks at change paths and contracts touched. Decide the grade from what changes "
@@ -68,7 +81,10 @@ def main() -> None:
     elif contracts:
         lines.append("Touched: contracts listed in the plan: " + ", ".join(contracts))
     else:
-        lines.append("Touched: nothing")
+        lines.append("Touched: unknown" if unreadable else "Touched: nothing")
+    for u in unreadable:
+        lines.append(u[2] + ". Do not read this as nothing touched. Tell the user; the fix goes in its own PR "
+                     "(team rules §3)")
     dd = L.domain_docs_problem(cfg, root)
     if dd:
         lines.append(L.DOMAIN_DOCS_WARNING.format(why=dd)
@@ -89,15 +105,20 @@ def main() -> None:
     # compare with last time
     sp = os.path.join(L.state_dir(root), f"plan-{key}.json")
     prev = json.load(open(sp)) if os.path.exists(sp) else None
-    now_ids = sorted({f"{h[1]}:{h[2]}" for h in hits})
+    hit_ids = {f"{h[1]}:{h[2]}" for h in hits}
+    now_ids = sorted(hit_ids | {f"unreadable:{u[1]}" for u in unreadable})
     json.dump({"grade": grade, "hits": now_ids}, open(sp, "w"))
     new_ids = sorted(set(now_ids) - set(prev.get("hits", []))) if prev is not None else []
     grew = prev is not None and (grade > prev.get("grade", 1) or bool(new_ids))
     user_msg = ""
     if prev is None or grew:
+        new_hits = [i for i in new_ids if i in hit_ids]
         what = ("first run" if prev is None
-                else f"grade {prev.get('grade')} -> {grade}, newly touched: {', '.join(new_ids) or 'nothing'}")
+                else f"grade {prev.get('grade')} -> {grade}, newly touched: {', '.join(new_hits) or 'nothing'}")
         user_msg = f"Plan check {key}: path-based expected grade {grade} ({what})"
+        for u in unreadable:
+            if prev is None or f"unreadable:{u[1]}" in new_ids:
+                user_msg += "\n" + u[2]
         if dd and prev is None:
             user_msg += "\n" + L.DOMAIN_DOCS_WARNING.format(why=dd)
         if grew:

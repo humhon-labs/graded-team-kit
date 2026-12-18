@@ -186,12 +186,26 @@ def main():
     ra_path = os.path.join(root, ".team", "risk-areas.yml")
     if not os.path.exists(ra_path):
         add(False, "required", "repo", ".team/risk-areas.yml", "missing", "run apply.sh")
+    elif L and not hasattr(L, "ConfigError"):
+        add(None, "required", "repo", ".team/risk-areas.yml format",
+            "could not check (.claude/hooks is an older version; re-run apply.sh)")
     elif L:
-        ra = L.load_yaml(ra_path)
-        own = [a.get("id") for k in ("areas", "shared") for a in (ra.get(k) or []) if a.get("id") != "ai-rules"]
-        add(bool(own), "warning", "repo", "risk-areas repo areas", ", ".join(own) if own else "only ai-rules",
-            "list the places that cannot be rolled back (areas) and the places shared by features (shared). "
-            "Without them the path-based grade is always 1")
+        try:
+            ra = L.load_risk_areas(root)
+        except L.ConfigError as e:
+            add(False, "required", "repo", ".team/risk-areas.yml format", f"cannot be read ({e})",
+                "write it as INTERFACE §3 shows. Until it is fixed the plan check reports grade 3 for every plan")
+        else:
+            add(True, "required", "repo", ".team/risk-areas.yml format", "readable")
+            own = [a["id"] for k in ("areas", "shared") for a in ra[k] if a["id"] != "ai-rules"]
+            add(bool(own), "warning", "repo", "risk-areas repo areas", ", ".join(own) if own else "only ai-rules",
+                "list the places that cannot be rolled back (areas) and the places shared by features (shared). "
+                "Without them the path-based grade is always 1")
+    if L and hasattr(L, "ConfigError") and os.path.isdir(os.path.join(root, "contracts")):
+        errors = L.load_contracts(root)[1]
+        add(not errors, "required", "repo", "contracts/ format", "; ".join(errors) if errors else "readable",
+            "write each file as INTERFACE §4 shows (paths is required). Until they are fixed the plan check "
+            "reports at least grade 2 for every plan")
 
     # ── repo: team hooks and skills ──
     st = load_json(os.path.join(root, ".claude", "settings.json"))
