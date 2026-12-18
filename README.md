@@ -145,6 +145,11 @@ python3 -m unittest discover -s tests -v
 
 The tests build throwaway git repos and run the hooks and `check_pr_body.py` the way Claude Code does.
 
+## Security
+
+Found a way to make the installer, a hook or a check script do something its user did not ask for? Report it privately
+as [SECURITY.md](SECURITY.md) describes, not in a public issue.
+
 ## License
 
 [MIT](LICENSE). `apply.sh` writes the license next to the files it copies (`.claude/LICENSE.graded-team-kit.txt`), so
