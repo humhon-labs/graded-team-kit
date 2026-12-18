@@ -39,8 +39,8 @@ Report these privately:
 
 - **The AI not following a rule.** The rules and skills are instructions to an AI agent, not a security boundary. The
   hooks run after the AI has acted and only report what they find, and labels alone do not block a merge:
-  enforcement comes from your code host (required reviews, branch protection), as `team/INTERFACE.md` §5 says. A wrong grade caused by an ordinary bug is
-  a normal issue.
+  enforcement comes from your code host (required reviews, branch protection), as `team/INTERFACE.md` §5 says. A
+  wrong grade caused by an ordinary bug is a normal issue.
 - **Claude Code itself or the model.** Report those to Anthropic.
 - **A repo that installed the kit.** Its own code and settings belong to its owners.
 
